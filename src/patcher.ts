@@ -11,6 +11,7 @@ export type SourceDownloadCallback = (sourceOriginUrl: string) => string | Promi
 export class SourcePatcher {
     private patchImplementations: SourcePatchImplementation[];
     private patchedBlobUrls: Map<SourcePatchScriptDataKey, URL | null> = new Map();
+    private pendingPatches: Map<SourcePatchScriptDataKey, Promise<URL | null>> = new Map();
     private matchingPatchFunctionsCache: Map<SourcePatchScriptDataKey, SourcePatchFunction[]> = new Map();
 
     constructor(patchImplementations: SourcePatchImplementation[]) {
@@ -36,6 +37,21 @@ export class SourcePatcher {
             default: return alreadyPatchedScriptBlobUrl;
         }
 
+        // If this script is already being patched (e.g. the same script was requested concurrently), wait for that instead of patching it again.
+        // Patching it again would create a second blob URL for the same script, breaking the "execute once" module behavior.
+        const pendingPatch = this.pendingPatches.get(scriptData.key);
+        if (typeof pendingPatch != "undefined") return await pendingPatch;
+
+        const newPendingPatch = this.patchDataToBlobUrlUncached(scriptData);
+        this.pendingPatches.set(scriptData.key, newPendingPatch);
+        try {
+            return await newPendingPatch;
+        } finally {
+            this.pendingPatches.delete(scriptData.key);
+        }
+    }
+
+    private async patchDataToBlobUrlUncached(scriptData: SourcePatchScriptData): Promise<URL | null> {
         const newlyPatchedScriptSource = await this.getPatchedSource(scriptData);
 
         if (newlyPatchedScriptSource == null) {

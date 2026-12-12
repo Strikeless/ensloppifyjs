@@ -42,3 +42,31 @@ test(
         assert(evalResult, `Patched version didn't run, evaluated ${evalResult}`);
     }
 );
+
+test(
+    "concurrentPatchesOfSameScriptShareBlobUrl",
+    async () => {
+        let patchFunctionRunCount = 0;
+        const patch: SourcePatchImplementation = [
+            "https://example.com/shared.js",
+            async (scriptData, _sourcePatcher) => {
+                patchFunctionRunCount++;
+                // Yield so that the concurrent call gets a chance to start before this one finishes.
+                await new Promise(resolve => setTimeout(resolve, 10));
+                scriptData.source += ";";
+            },
+        ];
+
+        const sourcePatcher = new SourcePatcher([patch]);
+        const newScriptData = () => SourcePatchScriptData.ofModuleSource("1", "https://example.com/shared.js");
+
+        const [firstBlobUrl, secondBlobUrl] = await Promise.all([
+            sourcePatcher.patchDataToBlobUrl(newScriptData()),
+            sourcePatcher.patchDataToBlobUrl(newScriptData()),
+        ]);
+
+        assert(firstBlobUrl != null && secondBlobUrl != null, "Script wasn't patched");
+        assert(firstBlobUrl.href == secondBlobUrl.href, `Same script got two blob URLs: ${firstBlobUrl} and ${secondBlobUrl}`);
+        assert(patchFunctionRunCount == 1, `Patch function ran ${patchFunctionRunCount} times`);
+    }
+);
