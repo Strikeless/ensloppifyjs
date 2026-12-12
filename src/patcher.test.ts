@@ -42,3 +42,16 @@ test(
         assert(evalResult, `Patched version didn't run, evaluated ${evalResult}`);
     }
 );
+
+test(
+    "globalRegexPatchConditionIsStateless",
+    async () => {
+        const patch: SourcePatchImplementation = [/example\.com/g, () => {}];
+        const sourcePatcher = new SourcePatcher([patch]);
+
+        for (const scriptName of ["a", "b", "c", "d"]) {
+            const scriptData = SourcePatchScriptData.ofModuleSource("1", `https://example.com/${scriptName}.js`);
+            assert(await sourcePatcher.needsPatching(scriptData), `Global regex condition didn't match ${scriptName}.js`);
+        }
+    }
+);
