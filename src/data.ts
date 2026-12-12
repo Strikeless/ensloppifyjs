@@ -7,7 +7,7 @@ export type SourceType = "module" | "script" | "commonjs";
 export type SourcePatchScriptDataKey = string | HTMLScriptElement;
 
 export class SourcePatchScriptData {
-    private static CLEAN_SOURCE_AST_CACHE: Map<SourcePatchScriptDataKey, acorn.Program> | null = null;
+    private static CLEAN_SOURCE_AST_CACHE: Map<SourcePatchScriptDataKey, { ast: acorn.Program, isAstLoose: boolean }> | null = null;
 
     private _key: SourcePatchScriptDataKey;
     private _source: string;
@@ -140,7 +140,8 @@ export class SourcePatchScriptData {
         // Use cached AST if AST has previously been parsed for this source while clean.
         const cachedAst = SourcePatchScriptData.CLEAN_SOURCE_AST_CACHE?.get(key);
         if (typeof cachedAst != "undefined") {
-            this._ast = cachedAst;
+            this._ast = cachedAst.ast;
+            this._isAstLoose = cachedAst.isAstLoose;
             this._isAstOutdated = false;
         }
     }
@@ -180,7 +181,7 @@ export class SourcePatchScriptData {
 
         if (this._isSourceClean) {
             // The source in this instance hasn't been modified yet. We can cache the AST, in case a new instance is created for this same script.
-            SourcePatchScriptData.CLEAN_SOURCE_AST_CACHE?.set(this._key, this._ast);
+            SourcePatchScriptData.CLEAN_SOURCE_AST_CACHE?.set(this._key, { ast: this._ast, isAstLoose: this._isAstLoose });
         }
 
         this._isAstOutdated = false;
