@@ -122,6 +122,9 @@ export class SourcePatcher {
 
         const testPatchCondition = async (patchCondition: SourcePatchCondition) => {
             if (patchCondition instanceof RegExp) {
+                // RegExp.test is stateful for global/sticky regexes (it continues from lastIndex), which would make
+                // the condition alternate between matching and not matching across scripts. Always test from the start.
+                patchCondition.lastIndex = 0;
                 return patchCondition.test(scriptData.sourceOriginCanonicalUrl);
             }
             if (typeof patchCondition == "string") {
