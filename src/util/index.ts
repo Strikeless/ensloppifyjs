@@ -88,7 +88,15 @@ export function findImports(scriptData: SourcePatchScriptData): FoundImport[] {
             },
             ImportDeclaration(node) {
                 handleImportSourceNode(node.source);
-            }
+            },
+            // Re-exports load modules just like imports do (`export * from "..."`, `export { foo } from "..."`).
+            ExportAllDeclaration(node) {
+                handleImportSourceNode(node.source);
+            },
+            ExportNamedDeclaration(node) {
+                // Only re-exports have a source; local exports (`export const foo = ...`, `export { foo }`) don't.
+                if (node.source != null) handleImportSourceNode(node.source);
+            },
         }
     )
 

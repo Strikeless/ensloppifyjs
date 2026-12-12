@@ -126,3 +126,28 @@ test(
         console.log(foundImports);
     }
 );
+
+test(
+    "findImports_findsReExports",
+    () => {
+        const scriptData = SourcePatchScriptData.ofModuleSource(
+            `
+                export * from "./all.js";
+                export * as ns from "./namespace.js";
+                export { foo, bar as baz } from "./named.js";
+                export const notAnImport = 1;
+                const local = 2;
+                export { local };
+            `,
+            "https://example.com/foobar/test.js",
+        );
+
+        const foundImportSourceValues = Util.findImports(scriptData).map(imp => imp.sourceValue).sort();
+        const expectedImportSourceValues = ["./all.js", "./named.js", "./namespace.js"];
+
+        assert(
+            JSON.stringify(foundImportSourceValues) == JSON.stringify(expectedImportSourceValues),
+            `Expected ${expectedImportSourceValues}, found ${foundImportSourceValues}`,
+        );
+    }
+);
