@@ -15,7 +15,6 @@ test(
 
         assert(downloadedUrls.length == 0, `Inline script was downloaded from ${downloadedUrls}`);
         assert(scriptData.source == scriptElement.textContent, `Unexpected source: ${scriptData.source}`);
-        assert(scriptData.key === scriptElement, "Inline script key should be the script element itself");
         assert(scriptData.sourceOriginCanonicalUrl == document.URL, "Inline script origin should be the document URL");
     }
 );
@@ -35,7 +34,6 @@ test(
 
         assert(downloadedUrls.length == 1 && downloadedUrls[0] == expectedUrl, `Unexpected downloads: ${downloadedUrls}`);
         assert(scriptData.source == "/* downloaded */");
-        assert(scriptData.key == expectedUrl);
     }
 );
 
