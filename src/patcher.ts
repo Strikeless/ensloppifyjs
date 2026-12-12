@@ -26,17 +26,27 @@ export class SourcePatcher {
     }
 
     public async patchDataToBlobUrl(scriptData: SourcePatchScriptData): Promise<URL | null> {
-        if (this.patchedBlobUrlPromises.has(scriptData.key)) {
+        const existingPatchedScriptBlobUrlPromise = this.patchedBlobUrlPromises.get(scriptData.key);
+        if (typeof existingPatchedScriptBlobUrlPromise != "undefined") {
             // Either this script has already been patched, or it is currently being patched concurrently.
             // Reuse the patch we already have (or will soon have) to retain the "execute once" behavior of modules.
             // This also acts as a nice optimization, since we're not repatching scripts for no reason.
-            return await this.patchedBlobUrlPromises.get(scriptData.key);
+            return await existingPatchedScriptBlobUrlPromise;
         }
 
         const newlyPatchedScriptBlobUrlPromise = this.patchDataToBlobUrlUncached(scriptData);
         this.patchedBlobUrlPromises.set(scriptData.key, newlyPatchedScriptBlobUrlPromise);
 
-        return await newlyPatchedScriptBlobUrlPromise;
+        try {
+            return await newlyPatchedScriptBlobUrlPromise;
+        } catch (error) {
+            // Don't cache failures (e.g. a failed download), so that patching this script can be retried later.
+            // Only remove our own entry though, the map may have been cleared and repopulated in the meantime.
+            if (this.patchedBlobUrlPromises.get(scriptData.key) === newlyPatchedScriptBlobUrlPromise) {
+                this.patchedBlobUrlPromises.delete(scriptData.key);
+            }
+            throw error;
+        }
     }
 
     private async patchDataToBlobUrlUncached(scriptData: SourcePatchScriptData): Promise<URL | null> {
@@ -58,20 +68,23 @@ export class SourcePatcher {
     }
 
     public async revokePatchedBlobUrls() {
-        for (const patchedScriptBlobUrlPromise of this.patchedBlobUrlPromises.values()) {
-            const patchedScriptBlobUrl = await patchedScriptBlobUrlPromise;
+        // Take the current patches and clear the map right away (before awaiting anything), so that scripts patched
+        // while we're revoking get a fresh, valid blob URL instead of reusing one that is about to be revoked.
+        const patchedScriptBlobUrlPromises = [...this.patchedBlobUrlPromises.values()];
+        this.patchedBlobUrlPromises.clear();
 
-            if (patchedScriptBlobUrl == null) {
-                // This script didn't need any patching/fixing, so there's no blob URL to a patched version.
+        // Use allSettled so that a failed patch doesn't stop the rest from being revoked.
+        // Failed patches have no blob URL to revoke, and their error has already been thrown to whoever requested the patch.
+        const patchResults = await Promise.allSettled(patchedScriptBlobUrlPromises);
+
+        for (const patchResult of patchResults) {
+            if (patchResult.status == "rejected" || patchResult.value == null) {
+                // This script failed to be patched or didn't need any patching/fixing, so there's no blob URL to a patched version.
                 continue;
             }
 
-            URL.revokeObjectURL(patchedScriptBlobUrl.href);
+            URL.revokeObjectURL(patchResult.value.href);
         }
-
-        // Now that all the blob URLs to the patched scripts have been revoked, there's no need to hold onto these invalid URLs.
-        // Clear the map to make sure that we don't keep using these now unusable URLs if more scripts are patched with this instance.
-        this.patchedBlobUrlPromises.clear();
     }
 
     public async needsPatching(
