@@ -1,6 +1,7 @@
 {
     "name": "ensloppify",
     "version": "1.0.0-beta.3",
+    "license": "MIT",
     "type": "module",
     "files": [
         "./LICENSE",
