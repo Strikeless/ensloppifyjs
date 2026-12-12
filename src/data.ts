@@ -92,21 +92,24 @@ export class SourcePatchScriptData {
     }
 
     public static async ofScriptElement(scriptElement: HTMLScriptElement, srcDownloadCallback: SourceDownloadCallback) {
-        let scriptSourceOriginCanonicalUrl = scriptElement.src != null
+        // NOTE: HTMLScriptElement.src is never null; it reflects as an empty string when the attribute is absent.
+        const hasSrc = scriptElement.hasAttribute("src");
+
+        let scriptSourceOriginCanonicalUrl = hasSrc
             // The script originates from it's src URL, we just need to resolve that with the element's base URI.
             ? new URL(scriptElement.src, scriptElement.baseURI).href
             // The script is inlined into the document, so it's "origin" is the document.
             : scriptElement.ownerDocument.URL;
 
-        let scriptDataKey: SourcePatchScriptDataKey = scriptElement.src != null
+        let scriptDataKey: SourcePatchScriptDataKey = hasSrc
             // This is a script included by a script element, but it is loaded from another origin (is not inlined into the element).
             ? scriptSourceOriginCanonicalUrl
             // This is a script inlined into the script element. Use the script element object itself as a key.
             : scriptElement;
 
-        let scriptSource = scriptElement.src != null
+        let scriptSource = hasSrc
             ? await srcDownloadCallback(scriptSourceOriginCanonicalUrl)
-            : scriptElement.textContent;
+            : (scriptElement.textContent ?? "");
 
         let scriptSourceType: SourceType;
         switch (scriptElement.type) {

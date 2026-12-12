@@ -10,7 +10,7 @@ export type SourceDownloadCallback = (sourceOriginUrl: string) => string | Promi
 
 export class SourcePatcher {
     private patchImplementations: SourcePatchImplementation[];
-    private patchedBlobUrls: Map<SourcePatchScriptDataKey, URL | null> = new Map();
+    private patchedBlobUrlPromises: Map<SourcePatchScriptDataKey, Promise<URL | null>> = new Map();
     private matchingPatchFunctionsCache: Map<SourcePatchScriptDataKey, SourcePatchFunction[]> = new Map();
 
     constructor(patchImplementations: SourcePatchImplementation[]) {
@@ -26,25 +26,38 @@ export class SourcePatcher {
     }
 
     public async patchDataToBlobUrl(scriptData: SourcePatchScriptData): Promise<URL | null> {
-        const alreadyPatchedScriptBlobUrl = this.patchedBlobUrls.get(scriptData.key);
-        switch (alreadyPatchedScriptBlobUrl) {
-            // This script has not yet been patched.
-            case undefined: break;
-            // This script has already been checked and does not require any patching/fixing.
-            case null: return null;
-            // This script has already been checked and patched. Return the blob URL to the patched script.
-            default: return alreadyPatchedScriptBlobUrl;
+        const existingPatchedScriptBlobUrlPromise = this.patchedBlobUrlPromises.get(scriptData.key);
+        if (typeof existingPatchedScriptBlobUrlPromise != "undefined") {
+            // Either this script has already been patched, or it is currently being patched concurrently.
+            // Reuse the patch we already have (or will soon have) to retain the "execute once" behavior of modules.
+            // This also acts as a nice optimization, since we're not repatching scripts for no reason.
+            return await existingPatchedScriptBlobUrlPromise;
         }
 
+        const newlyPatchedScriptBlobUrlPromise = this.patchDataToBlobUrlUncached(scriptData);
+        this.patchedBlobUrlPromises.set(scriptData.key, newlyPatchedScriptBlobUrlPromise);
+
+        try {
+            return await newlyPatchedScriptBlobUrlPromise;
+        } catch (error) {
+            // Don't cache failures (e.g. a failed download), so that patching this script can be retried later.
+            // Only remove our own entry though, the map may have been cleared and repopulated in the meantime.
+            if (this.patchedBlobUrlPromises.get(scriptData.key) === newlyPatchedScriptBlobUrlPromise) {
+                this.patchedBlobUrlPromises.delete(scriptData.key);
+            }
+            throw error;
+        }
+    }
+
+    private async patchDataToBlobUrlUncached(scriptData: SourcePatchScriptData): Promise<URL | null> {
         const newlyPatchedScriptSource = await this.getPatchedSource(scriptData);
 
         if (newlyPatchedScriptSource == null) {
-            // This script didn't require any patching. Just cache the result and move on.
-            this.patchedBlobUrls.set(scriptData.key, null);
+            // This script didn't require any patching.
             return null;
         }
 
-        const newlyPatchedScriptBlobUrl = new URL(
+        return new URL(
             URL.createObjectURL(
                 new Blob(
                     [newlyPatchedScriptSource],
@@ -52,27 +65,26 @@ export class SourcePatcher {
                 )
             )
         );
-        // We must save the blob URL to the patched script so that we'll know to refer to the same,
-        // already previously patched version if this script gets patched again (due to recursiveImportPatch, for example).
-        // Not only is this an optimization, it's also required to preserve the "execute once" module behavior when the script is imported many times.
-        this.patchedBlobUrls.set(scriptData.key, newlyPatchedScriptBlobUrl);
-
-        return newlyPatchedScriptBlobUrl;
     }
 
-    public revokePatchedBlobUrls() {
-        for (const patchedScriptBlobUrl of this.patchedBlobUrls.values()) {
-            if (patchedScriptBlobUrl == null) {
-                // This script didn't need any patching/fixing, so there's no blob URL to a patched version.
+    public async revokePatchedBlobUrls() {
+        // Take the current patches and clear the map right away (before awaiting anything), so that scripts patched
+        // while we're revoking get a fresh, valid blob URL instead of reusing one that is about to be revoked.
+        const patchedScriptBlobUrlPromises = [...this.patchedBlobUrlPromises.values()];
+        this.patchedBlobUrlPromises.clear();
+
+        // Use allSettled so that a failed patch doesn't stop the rest from being revoked.
+        // Failed patches have no blob URL to revoke, and their error has already been thrown to whoever requested the patch.
+        const patchResults = await Promise.allSettled(patchedScriptBlobUrlPromises);
+
+        for (const patchResult of patchResults) {
+            if (patchResult.status == "rejected" || patchResult.value == null) {
+                // This script failed to be patched or didn't need any patching/fixing, so there's no blob URL to a patched version.
                 continue;
             }
 
-            URL.revokeObjectURL(patchedScriptBlobUrl.href);
+            URL.revokeObjectURL(patchResult.value.href);
         }
-
-        // Now that all the blob URLs to the patched scripts have been revoked, there's no need to hold onto these now unusable URLs.
-        // Clear the map to make sure that we don't keep using these now unusable URLs if more scripts are patched with this instance.
-        this.patchedBlobUrls.clear();
     }
 
     public async needsPatching(
@@ -110,6 +122,9 @@ export class SourcePatcher {
 
         const testPatchCondition = async (patchCondition: SourcePatchCondition) => {
             if (patchCondition instanceof RegExp) {
+                // RegExp.test is stateful for global/sticky regexes (it continues from lastIndex), which would make
+                // the condition alternate between matching and not matching across scripts. Always test from the start.
+                patchCondition.lastIndex = 0;
                 return patchCondition.test(scriptData.sourceOriginCanonicalUrl);
             }
             if (typeof patchCondition == "string") {
